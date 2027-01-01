@@ -1,0 +1,81 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nexus5g
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nexus5g-secrets
+  namespace: nexus5g
+type: Opaque
+stringData:
+  POSTGRES_DB: nexus5g
+  POSTGRES_USER: nexus_app
+  POSTGRES_PASSWORD: Nexus5gDb2026
+  DATABASE_URL: postgresql://nexus_app:Nexus5gDb2026@nexus5g-db.nexus5g.svc.cluster.local:5432/nexus5g
+  JWT_SECRET: nexus5g-k8s-prod-jwt-secret-2026
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nexus5g-db
+  namespace: nexus5g
+spec:
+  serviceName: nexus5g-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nexus5g-db
+  template:
+    metadata:
+      labels:
+        app: nexus5g-db
+    spec:
+      containers:
+        - name: postgres
+          image: nexustelcoacr.azurecr.io/nexus5g-database:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5432
+              name: postgres
+          envFrom:
+            - secretRef:
+                name: nexus5g-secrets
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "nexus_app", "-d", "nexus5g"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "nexus_app", "-d", "nexus5g"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nexus5g-db
+  namespace: nexus5g
+spec:
+  selector:
+    app: nexus5g-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432

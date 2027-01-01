@@ -1,0 +1,6 @@
+.git
+docs
+k8s
+README.md
+azure-pipelines.yml
+docker-compose.yml
