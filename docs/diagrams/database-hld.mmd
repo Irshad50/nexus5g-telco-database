@@ -1,0 +1,42 @@
+flowchart LR
+    subgraph VCS["Source Control (database Repo)"]
+        Files["01_schema.sql + 02_seed.sql\n+ azure-pipelines.yml (main trigger)"]
+    end
+
+    subgraph PIPE["CI/CD Delivery Pipeline (Telco_Agent)"]
+        direction TB
+        ST1["Stage 1: PackageDatabase\nPublishBuildArtifacts@1\n(nexus5g-database)"]
+        ST2["Stage 2: DeployDatabase\nDownload + CopyFilesOverSSH@0\n-> /opt/nexus5g/database"]
+        ST1 -->|"telco-database-ssh-sc"| ST2
+    end
+
+    subgraph DBVM["Database VM: vm-telco-database-dev (10.10.3.10 | snet-3)"]
+        direction TB
+        CFG["Host Hardening & Config\napt install postgresql-14 + contrib\nlisten_addresses='*' + pg_hba 10.0.0.0/8 scram-sha-256"]
+        subgraph GATE["Strict SQL Execution Gate"]
+            SQL["CREATE ROLE nexus_app + DB nexus5g\nsed CRLF->LF Strip\npsql -v ON_ERROR_STOP=1 (Schema + Seed)\nGRANT ALL TABLES & SEQUENCES"]
+        end
+        CFG --> SQL
+    end
+
+    subgraph NET["Network Consumer Boundary"]
+        BE["Backend VM (10.10.2.10:8000)\nNSG Allow TCP :5432 from 10.10.2.0/24 ONLY\nPublic Port :5432 BLOCKED"]
+    end
+
+    Files --> ST1
+    ST2 --> CFG
+    BE -->|"psycopg3 TCP :5432"| SQL
+
+    style VCS fill:#FFFFDE,stroke:#AAAA33,color:#1E293B
+    style PIPE fill:#FFFFDE,stroke:#AAAA33,color:#1E293B
+    style DBVM fill:#FFFFDE,stroke:#AAAA33,color:#1E293B
+    style GATE fill:#B91C1C,stroke:#7F1D1D,color:#FFFFFF
+    style NET fill:#FFFFDE,stroke:#AAAA33,color:#1E293B
+
+    classDef lav fill:#ECECFF,stroke:#9370DB,color:#1E293B
+    classDef gateNode fill:#DC2626,stroke:#FCA5A5,color:#FFFFFF
+    classDef greenBox fill:#047857,stroke:#064E3B,color:#FFFFFF
+
+    class Files,ST1,ST2,CFG lav
+    class SQL gateNode
+    class BE greenBox

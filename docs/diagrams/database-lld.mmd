@@ -1,0 +1,51 @@
+flowchart LR
+    subgraph TOPO["Auth & Core Topology"]
+        direction TB
+        Clusters["clusters (12 India Regions)\nCL-A .. CL-L"]
+        Sites["sites (4G1 .. 5G2)\nHealth Scores & Lat/Lon"]
+        Users["users (4 RBAC Roles)\nAdmin | NOC | Operator | Viewer"]
+        Clusters --> Sites
+    end
+
+    subgraph TELEMETRY["Radio, Hardware & Backhaul (FK: site_id)"]
+        direction LR
+        subgraph RF["Radio & Hardware"]
+            direction TB
+            Sectors["sectors\nALPHA | BETA | GAMMA RF KPIs"]
+            Equip["site_equipment\nBBU-01 | RRU-A/B/C | PRI | SMPS"]
+            Env["site_environment\nHVAC | Fire | Humidity | Door | AC"]
+        end
+        subgraph PWR["Power, Links & Alarms"]
+            direction TB
+            Power["site_power\nGrid -> ATS -> Rectifier -> Battery"]
+            Links["transmission_links\nMW 1Gbps + Fiber 10Gbps"]
+            Alarms["alarms\nSeverity, Ack Status, Owner"]
+        end
+    end
+
+    subgraph PLAT["Core Network & SLA"]
+        direction TB
+        Core["core_network_nodes\n4G EPC (MME/SGW/PGW) + 5G (AMF/SMF/UPF)"]
+        KPI["kpi_timeseries & automation_policies\n99.4% SLA Series & Auto-Remediation"]
+    end
+
+    Sites --> Sectors
+    Sites --> Equip
+    Sites --> Env
+    Sites --> Power
+    Sites --> Links
+    Sites --> Alarms
+    Users -.->|"acknowledged_by"| Alarms
+
+    style TOPO fill:#FFFFDE,stroke:#AAAA33,color:#0F172A
+    style TELEMETRY fill:#FFFFDE,stroke:#AAAA33,color:#0F172A
+    style RF fill:#FFFBEB,stroke:#D97706,color:#0F172A
+    style PWR fill:#FFFBEB,stroke:#D97706,color:#0F172A
+    style PLAT fill:#FFFFDE,stroke:#AAAA33,color:#0F172A
+
+    classDef tblBlue fill:#1E40AF,stroke:#1E3A8A,color:#FFFFFF
+    classDef secAmb fill:#B45309,stroke:#78350F,color:#FFFFFF
+    classDef opsGreen fill:#047857,stroke:#064E3B,color:#FFFFFF
+    class Users secAmb
+    class Clusters,Sites,Sectors,Equip,Env,Power,Links,Alarms tblBlue
+    class Core,KPI opsGreen

@@ -1,0 +1,97 @@
+pool: Nextops_Agent
+
+trigger:
+  branches:
+    include:
+      - main
+
+stages:
+  - stage: PackageDatabase
+    displayName: Package PostgreSQL SQL Files
+    jobs:
+      - job: PackageJob
+        steps:
+          - task: PublishBuildArtifacts@1
+            inputs:
+              PathtoPublish: '$(Build.SourcesDirectory)'
+              ArtifactName: 'nexus5g-database'
+              publishLocation: 'Container'
+
+  - stage: DeployDatabase
+    displayName: Install PostgreSQL and Load Data on Database VM
+    dependsOn: PackageDatabase
+    jobs:
+      - job: DeployJob
+        steps:
+          - task: DownloadBuildArtifacts@1
+            inputs:
+              buildType: 'current'
+              downloadType: 'single'
+              artifactName: 'nexus5g-database'
+              downloadPath: '$(System.ArtifactsDirectory)'
+
+          - task: SSH@0
+            displayName: Prepare Database Folder on Database VM
+            inputs:
+              sshEndpoint: 'nextops-database-ssh-sc'
+              runOptions: 'inline'
+              failOnStdErr: false
+              inline: |
+                sudo mkdir -p /opt/nexus5g/database
+                sudo chown -R azureadmin:azureadmin /opt/nexus5g
+
+          - task: CopyFilesOverSSH@0
+            displayName: Copy SQL Files to Database VM
+            inputs:
+              sshEndpoint: 'nextops-database-ssh-sc'
+              sourceFolder: '$(System.ArtifactsDirectory)/nexus5g-database'
+              contents: '*.sql'
+              targetFolder: '/opt/nexus5g/database'
+              cleanTargetFolder: true
+              readyTimeout: '20000'
+
+          - task: SSH@0
+            displayName: Install PostgreSQL, Open VNet Port 5432, and Load Schema + Seed
+            inputs:
+              sshEndpoint: 'nextops-database-ssh-sc'
+              runOptions: 'inline'
+              failOnStdErr: false
+              inline: |
+                set -euo pipefail
+                export DEBIAN_FRONTEND=noninteractive
+                cd /tmp
+
+                if ! command -v psql >/dev/null 2>&1; then
+                  sudo apt-get -o DPkg::Lock::Timeout=120 update -y
+                  sudo apt-get -o DPkg::Lock::Timeout=120 install -y postgresql postgresql-contrib
+                fi
+                sudo systemctl enable postgresql
+                sudo systemctl start postgresql
+
+                PG_CONF_FILE=`sudo -u postgres psql -tAc 'SHOW config_file' | xargs`
+                PG_CONF_DIR=`dirname "$PG_CONF_FILE"`
+                sudo sed -i "s/^#*listen_addresses.*/listen_addresses = '*'/" "$PG_CONF_DIR/postgresql.conf"
+                if ! sudo grep -q "10.0.0.0/8" "$PG_CONF_DIR/pg_hba.conf"; then
+                  echo "host all all 10.0.0.0/8 scram-sha-256" | sudo tee -a "$PG_CONF_DIR/pg_hba.conf" >/dev/null
+                fi
+                sudo systemctl restart postgresql
+
+                HAS_ROLE=`sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='nexus_app'" | xargs`
+                if [ "$HAS_ROLE" != "1" ]; then
+                  sudo -u postgres psql -c "CREATE ROLE nexus_app WITH LOGIN PASSWORD 'Nexus5gDb2026';"
+                else
+                  sudo -u postgres psql -c "ALTER USER nexus_app WITH PASSWORD 'Nexus5gDb2026';"
+                fi
+
+                HAS_DB=`sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='nexus5g'" | xargs`
+                if [ "$HAS_DB" != "1" ]; then
+                  sudo -u postgres psql -c "CREATE DATABASE nexus5g OWNER nexus_app;"
+                fi
+
+                sudo -u postgres psql -d nexus5g -c "GRANT ALL PRIVILEGES ON SCHEMA public TO nexus_app;"
+                sed -i 's/\r$//' /opt/nexus5g/database/*.sql
+                sudo -u postgres psql -d nexus5g -v ON_ERROR_STOP=1 -f /opt/nexus5g/database/01_schema.sql
+                sudo -u postgres psql -d nexus5g -v ON_ERROR_STOP=1 -f /opt/nexus5g/database/02_seed.sql
+                sudo -u postgres psql -d nexus5g -c "GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO nexus_app;"
+                sudo -u postgres psql -d nexus5g -c "GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO nexus_app;"
+                echo "PostgreSQL ready and seeded."
