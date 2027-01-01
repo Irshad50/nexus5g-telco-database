@@ -92,35 +92,104 @@ sudo -u postgres psql -d nexus5g -c "SELECT username, role FROM users ORDER BY i
 
 ---
 
-## Track 2: Run Database Using Docker
+## Track 2: Run Database Using Docker (Step-by-Step Guide)
 
-### Step 1: Clone & Start Database Container Standalone
+![NEXUS 5G Database Docker and AKS Workflow](./docs/diagrams/database-docker-k8s.png)
+
+*Editable Mermaid Source: [docs/diagrams/database-docker-k8s.mmd](./docs/diagrams/database-docker-k8s.mmd)*
+
+Follow these 10 simple steps in order inside the cloned `nexus5g-telco-database` folder so there is zero confusion:
+
 ```bash
+# 0. Clone repository and enter folder
 git clone https://github.com/Irshad50/nexus5g-telco-database.git
 cd nexus5g-telco-database
-docker compose up --build -d
 ```
+*Why we use this:* Downloads the PostgreSQL `Dockerfile`, `01_schema.sql`, and `02_seed.sql` files onto your machine and moves inside the project folder.
 
-### Step 2: Verify Seeded Tables Inside Running Container
 ```bash
-docker compose ps
-docker compose exec postgres psql -U nexus_app -d nexus5g -c "\dt"
-docker compose exec postgres psql -U nexus_app -d nexus5g -c "SELECT username, role FROM users ORDER BY id;"
+# 1. Build image
+docker build -t nexus5g-database:v1 .
 ```
+*Why we use this:* Reads the `Dockerfile` and packs PostgreSQL 16 + schema + seed SQL scripts into one reusable local image named `nexus5g-database:v1`.
 
-### Step 3: Build & Push Image to Azure ACR (or AWS ECR) for AKS/EKS
 ```bash
+# 2. List images
+docker images
+```
+*Why we use this:* Lists every Docker image stored on your machine so you can verify `nexus5g-database:v1` was created cleanly.
+
+```bash
+# 3. Run container
+docker run -d --name nexus5g-db -e POSTGRES_DB=nexus5g -e POSTGRES_USER=nexus_app -e POSTGRES_PASSWORD=Nexus5gDb2026 -p 5432:5432 nexus5g-database:v1
+```
+*Why we use this:* Starts the database in the background (`-d`), sets the database name and user credentials, loads all 12 tables automatically, and opens port `5432`.
+
+```bash
+# 4. Check containers
+docker ps
+docker ps -a
+```
+*Why we use this:* `docker ps` shows only running containers; `docker ps -a` shows every container (including stopped or failed ones) so you can check container status.
+
+```bash
+# 5. Enter container (or verify seeded tables)
+docker exec -it nexus5g-db sh
+docker exec -it nexus5g-db psql -U nexus_app -d nexus5g -c "\dt"
+docker exec -it nexus5g-db psql -U nexus_app -d nexus5g -c "SELECT username, role FROM users ORDER BY id;"
+```
+*Why we use this:* `sh` opens an interactive shell inside the running Alpine database container (`exit` to leave), while `psql` lets you verify all 12 tables and 4 users directly.
+
+```bash
+# 6. Check logs
+docker logs nexus5g-db
+```
+*Why we use this:* Shows PostgreSQL startup and SQL seed logs so you can confirm `database system is ready to accept connections` or catch any error.
+
+```bash
+# 7. Stop and remove
+docker stop nexus5g-db
+docker rm nexus5g-db
+```
+*Why we use this:* Stops the running database container cleanly (`stop`) and deletes the old container (`rm`) when you want a fresh restart or cleanup.
+
+```bash
+# 8. Tag image
+docker tag nexus5g-database:v1 YOUR_USERNAME/nexus5g-database:v1
+docker tag nexus5g-database:v1 nexustelcoacr.azurecr.io/nexus5g-database:v1
+```
+*Why we use this:* Renames the local image with your Docker Hub username or Azure ACR registry address so Docker knows where to push it.
+
+```bash
+# 9. Login and push
+docker login
+docker push YOUR_USERNAME/nexus5g-database:v1
+# For Azure ACR (AKS deployment):
 az acr login --name nexustelcoacr
-docker build -t nexustelcoacr.azurecr.io/nexus5g-database:v1 .
 docker push nexustelcoacr.azurecr.io/nexus5g-database:v1
 ```
-*(For AWS ECR, log in with `aws ecr get-login-password` and tag `<AWS_ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/nexus5g-database:v1`.)*
+*Why we use this:* Signs in to Docker Hub (or Azure ACR) and uploads your built database image to the remote registry for team sharing or AKS deployment.
+
+```bash
+# 10. Pull on another server
+docker pull YOUR_USERNAME/nexus5g-database:v1
+```
+*Why we use this:* Downloads the exact ready-made database image onto another VM, server, or Kubernetes node without rebuilding from source files.
+
+*(For AWS ECR instead of Azure ACR, log in with `aws ecr get-login-password` and tag `<AWS_ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/nexus5g-database:v1`.)*
+
+### Quick Shortcut Using Docker Compose (Automates Steps 1, 3, and 7)
+```bash
+docker compose up --build -d
+docker compose down -v
+```
+*Why we use this:* Reads `docker-compose.yml` to build and start PostgreSQL with a persistent data volume in one command (`up`), and cleanly stops/resets everything (`down -v`).
 
 ---
 
 ## Track 3: Deploy Database Tier on Kubernetes (Azure AKS / AWS EKS)
 
-*(This repository includes `k8s/database.yaml` with `Namespace`, `Secret`, `StatefulSet` using `nexus5g-database:v1`, `10Gi` PVC, and `ClusterIP :5432` Service.)*
+*(This repository includes `k8s/database.yaml` with `Namespace`, `Secret`, `StatefulSet` using `nexus5g-database:v1`, `PGDATA=/var/lib/postgresql/data/pgdata` so cloud PVC `lost+found` never blocks `initdb`, `10Gi` PVC, CPU/memory limits, and `ClusterIP :5432` Service.)*
 
 ### Step 1: Apply Database Manifest
 ```bash

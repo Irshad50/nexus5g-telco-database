@@ -1,0 +1,32 @@
+flowchart TB
+    subgraph SRC["1. Database Container Image (Dockerfile)"]
+        direction LR
+        FILES["Inputs\npostgres:16-alpine\n01_schema.sql (12 Tables) + 02_seed.sql (4 Users)"]
+        DF["Automated Image Prep\nStrips CRLF -> LF\nCopies to /docker-entrypoint-initdb.d/\nHEALTHCHECK pg_isready -U nexus_app -d nexus5g"]
+        FILES --> DF
+    end
+
+    subgraph DOCKER["2. Docker 10-Step Workflow (Commands Follow Visual Flow)"]
+        direction LR
+        D1["Steps 1-3: Build & Start\ndocker build -t nexus5g-database:v1 .\ndocker images\ndocker run -d --name nexus5g-db -e POSTGRES_* -p 5432:5432"]
+        D2["Steps 4-7: Inspect, Verify & Reset\ndocker ps / docker ps -a\ndocker exec -it nexus5g-db sh | psql -c '\dt'\ndocker logs nexus5g-db | docker stop & rm"]
+        D3["Steps 8-10: Tag, Push & Pull\ndocker tag -> docker login -> docker push\n(Docker Hub / Azure ACR / AWS ECR)\ndocker pull on target server"]
+        D1 --> D2 --> D3
+    end
+
+    subgraph K8S["3. Production AKS Target (k8s/database.yaml)"]
+        direction LR
+        K_DB["kubectl apply -f k8s/database.yaml\nStatefulSet nexus5g-db (PGDATA subdir + 10Gi PVC)\nService ClusterIP :5432 -> 12 Tables Ready"]
+    end
+
+    SRC --> DOCKER --> K8S
+
+    style SRC fill:#FFFFDE,stroke:#AAAA33,color:#0F172A
+    style DOCKER fill:#FFFFDE,stroke:#AAAA33,color:#0F172A
+    style K8S fill:#1E3A8A,stroke:#172554,color:#FFFFFF
+
+    classDef lav fill:#ECECFF,stroke:#9370DB,color:#1E293B
+    classDef blueBox fill:#2563EB,stroke:#93C5FD,color:#FFFFFF
+
+    class FILES,DF,D1,D2,D3 lav
+    class K_DB blueBox
